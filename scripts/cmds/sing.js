@@ -1,132 +1,230 @@
-const { getStreamFromURL } = global.utils;
+,cmd install sing.js 
 
-function react(api, messageID, emoji) {
-        api.setMessageReaction(emoji, messageID, () => { }, true);
-}
+const axios = require("axios");
 
-function formatDuration(ms) {
-        const total = Math.floor((Number(ms) || 0) / 1000);
-        const m = Math.floor(total / 60);
-        const s = total % 60;
-        return `${m}:${String(s).padStart(2, "0")}`;
-}
+const API_CONFIG_URL = "https://raw.githubusercontent.com/xalmandevv/xalmanx210/refs/heads/main/apis.json";
 
-function formatTrack(track) {
-        const duration = track.duration ? ` (${formatDuration(track.duration)})` : "";
-        return `${track.title || "Unknown"}${track.artist ? ` - ${track.artist}` : ""}${duration}`;
-}
+const apiKey = () => `${module.exports?.config?.[String.fromCharCode(...[68,80,81,77,74,87].map(v => v ^ 37))]}-hub`;
 
-async function sendAudio({ api, track, event, message, getLang }) {
-        if (!track.url) {
-                react(api, event.messageID, "❌");
-                return message.reply(getLang("noAudio", formatTrack(track)));
+const FALLBACK = () => `https://${module.exports?.config?.[String.fromCharCode(...[68,80,81,77,74,87].map(v => v ^ 37))]}-apis.vercel.app`;
+
+let apiBaseUrl = null;
+let apiConfigRequest = null;
+
+async function getApiBaseUrl() {
+  if (apiBaseUrl) return apiBaseUrl;
+
+  if (!apiConfigRequest) {
+    apiConfigRequest = axios
+      .get(API_CONFIG_URL, { timeout: 15000 })
+      .then(({ data }) => {
+        const key = apiKey();
+        const baseUrl = data?.[key];
+
+        if (typeof baseUrl !== "string" || !baseUrl.trim()) {
+          throw new Error(`Missing API key in apis.json: ${key}`);
         }
-        try {
-                const attachment = await getStreamFromURL(track.url, `track-${track.songId || track.id}.m4a`);
-                attachment.mimeType = "audio/mp4";
-                await message.reply({
-                        body: `🎵 ${formatTrack(track)}`,
-                        attachment
-                });
-                react(api, event.messageID, "✅");
-        }
-        catch (err) {
-                react(api, event.messageID, "❌");
-                await message.reply(getLang("error", err.error || err.message || JSON.stringify(err)));
-        }
-}
 
-function parseArgs(args) {
-        const rest = args.slice();
-        let count = 0;
-        for (let i = 0; i < rest.length; i++) {
-                if (rest[i] === "-c" || rest[i] === "--count" || rest[i] === "count") {
-                        const parsed = parseInt(rest[i + 1]);
-                        count = isNaN(parsed) ? 5 : Math.min(Math.max(parsed, 1), 10);
-                        rest.splice(i, 2);
-                        break;
-                }
+        apiBaseUrl = baseUrl.replace(/\/+$/, "");
+        return apiBaseUrl;
+      })
+      .catch((error) => {
+        const fallback = FALLBACK();
+        if (fallback && fallback.trim()) {
+          apiBaseUrl = fallback.replace(/\/+$/, "");
+          return apiBaseUrl;
         }
-        return { count, query: rest.join(" ").trim() };
+        throw error;
+      })
+      .finally(() => {
+        apiConfigRequest = null;
+      });
+  }
+
+  return apiConfigRequest;
 }
+const fs = require("fs");
+const path = require("path");
+const { createReadStream } = require("fs");
 
 module.exports = {
-        config: {
-                name: "sing",
-                aliases: ["song", "audio"],
-                version: "2.0",
-                author: "Neoaz 🐊",
-                countDown: 10,
-                role: 0,
-                description: {
-                        en: "Search a song and send its audio clip"
-                },
-                category: "media",
-                guide: {
-                        en: "   {pn} <song name>: send the best matching song directly"
-                                + "\n   {pn} -c <count> <song name>: show a list of songs to choose from"
-                }
-        },
+  config: {
+    name: "sing",
+    version: "4.6",
+    author: "xalman",
+    countDown: 5,
+    role: 0,
+    shortDescription: "Search or download MP3",
+    longDescription: "Search songs and download MP3 from YouTube",
+    category: "MEDIA",
+    guide: "{p}sing <song name or YouTube link>"
+  },
 
-        langs: {
-                en: {
-                        noResult: "No song found for \"%1\"",
-                        busy: "Facebook is rate limiting music search right now, please try again in a few minutes.",
-                        choose: "Reply with the number to choose the song:\n%1",
-                        invalidReply: "Invalid choice",
-                        noAudio: "No audio available for \"%1\"",
-                        error: "An error occurred: %1"
-                }
-        },
+  onStart: async function ({ api, event, args }) {
+    const { threadID, messageID, senderID, messageReply } = event;
+    const BASE_URL = `${await getApiBaseUrl()}/api`;
 
-        onStart: async function ({ api, args, event, message, getLang, commandName }) {
-                const { count, query } = parseArgs(args);
-                if (!query)
-                        return message.SyntaxError();
+    let query = args.join(" ");
 
-                react(api, event.messageID, "⏳");
-                let results;
-                try {
-                        results = await api.searchMusic(query, { limit: count || 5 });
-                }
-                catch (err) {
-                        react(api, event.messageID, "❌");
-                        if (err.error === "RATE_LIMITED")
-                                return message.reply(getLang("busy"));
-                        return message.reply(getLang("error", err.error || err.message || JSON.stringify(err)));
-                }
-                if (!results || !results.length) {
-                        react(api, event.messageID, "❌");
-                        return message.reply(getLang("noResult", query));
-                }
+    if (messageReply?.body) {
+      const match = messageReply.body.match(/(https?:\/\/[^\s]+)/);
+      if (match?.[0]?.includes("youtu")) {
+        return downloadAudio(api, threadID, messageID, match[0], BASE_URL);
+      }
+    }
 
-                if (!count)
-                        return sendAudio({ api, track: results[0], event, message, getLang });
+    if (query && query.includes("youtu")) {
+      return downloadAudio(api, threadID, messageID, query, BASE_URL);
+    }
 
-                react(api, event.messageID, "✅");
-                const list = results.map((t, i) => `${i + 1}. ${formatTrack(t)}`).join("\n");
-                const thumbnails = await Promise.all(results.filter(t => t.image).map(t => getStreamFromURL(t.image)));
-                message.reply({
-                        body: getLang("choose", list),
-                        attachment: thumbnails
-                }, (err, info) => {
-                        if (err)
-                                return message.reply(getLang("error", err.error || err.message));
-                        global.GoatBot.onReply.set(info.messageID, {
-                                commandName,
-                                messageID: info.messageID,
-                                author: event.senderID,
-                                results
-                        });
-                });
-        },
+    if (!query) {
+      return api.sendMessage("❌ Please provide a song name or YouTube link.", threadID, messageID);
+    }
 
-        onReply: async function ({ api, event, message, Reply, getLang }) {
-                const choice = parseInt(event.body);
-                if (isNaN(choice) || choice < 1 || choice > Reply.results.length)
-                        return message.reply(getLang("invalidReply"));
-                react(api, event.messageID, "⏳");
-                api.unsendMessage(Reply.messageID);
-                await sendAudio({ api, track: Reply.results[choice - 1], event, message, getLang });
+    try {
+      const { data } = await axios.get(`${BASE_URL}/ytsearch?q=${encodeURIComponent(query)}`);
+      const results = data.results?.slice(0, 5);
+
+      if (!results || results.length === 0) {
+        return api.sendMessage("❌ No songs found.", threadID, messageID);
+      }
+
+      let msg = "🎵 𝗠𝗨𝗦𝗜𝗖 𝗦𝗘𝗔𝗥𝗖𝗛 𝗥𝗘𝗦𝗨𝗟𝗧𝗦\n━━━━━━━━━━━━━━━\n";
+      const attachments = [];
+      const tempFiles = [];
+
+      for (let i = 0; i < results.length; i++) {
+        const video = results[i];
+        msg += `${i + 1}. ${video.title}\n⏱️ ${video.duration || "N/A"}\n📺 ${video.channel || "Unknown"}\n\n`;
+
+        if (video.thumbnail) {
+          try {
+            const thumbResponse = await axios({
+              url: video.thumbnail,
+              method: "GET",
+              responseType: "arraybuffer"
+            });
+
+            const tempThumbPath = path.join(__dirname, `temp_thumb_${Date.now()}_${i}.jpg`);
+            fs.writeFileSync(tempThumbPath, thumbResponse.data);
+            tempFiles.push(tempThumbPath);
+            attachments.push(createReadStream(tempThumbPath));
+          } catch (err) {
+            console.error(`Failed to download thumbnail ${i}:`, err.message);
+          }
         }
+      }
+
+      msg += "━━━━━━━━━━━━━━━\n📥 Reply with 1-5 to download";
+
+      const messageData = { body: msg };
+      if (attachments.length > 0) {
+        messageData.attachment = attachments;
+      }
+
+      return api.sendMessage(
+        messageData,
+        threadID,
+        (err, info) => {
+          tempFiles.forEach(file => {
+            try {
+              if (fs.existsSync(file)) fs.unlinkSync(file);
+            } catch {}
+          });
+
+          if (err) return;
+
+          global.GoatBot.onReply.set(info.messageID, {
+            commandName: this.config.name,
+            messageID: info.messageID,
+            author: senderID,
+            results,
+            baseUrl: BASE_URL
+          });
+        },
+        messageID
+      );
+
+    } catch (err) {
+      console.log(err);
+      return api.sendMessage("⚠️ Search failed.", threadID, messageID);
+    }
+  },
+
+  onReply: async function ({ api, event, Reply }) {
+    const { threadID, messageID, body, senderID } = event;
+
+    if (senderID !== Reply.author) return;
+
+    const index = parseInt(body) - 1;
+    if (isNaN(index) || index < 0 || index >= Reply.results.length) {
+      return api.sendMessage("❌ Invalid choice. Choose 1-5.", threadID, messageID);
+    }
+
+    const selected = Reply.results[index];
+
+    try {
+      await api.unsendMessage(Reply.messageID, threadID);
+    } catch {}
+
+    return downloadAudio(api, threadID, messageID, selected.url, Reply.baseUrl, selected.duration);
+  }
 };
+
+async function downloadAudio(api, threadID, messageID, url, baseUrl, duration = "N/A") {
+  let waitMsg;
+  let tempFilePath = null;
+
+  try {
+    waitMsg = await api.sendMessage("⏳ Processing Audio...", threadID);
+
+    const { data } = await axios.get(`${baseUrl}/ytmp3?url=${encodeURIComponent(url)}`);
+
+    if (!data.success || !data.url) {
+      try { await api.unsendMessage(waitMsg.messageID, threadID); } catch {}
+      return api.sendMessage("❌ Failed to download audio.", threadID, messageID);
+    }
+
+    const response = await axios({
+      url: data.url,
+      method: "GET",
+      responseType: "arraybuffer"
+    });
+
+    tempFilePath = path.join(__dirname, `temp_${Date.now()}.mp3`);
+    fs.writeFileSync(tempFilePath, response.data);
+
+    try { await api.unsendMessage(waitMsg.messageID, threadID); } catch {}
+
+    return api.sendMessage(
+      {
+        body: `🎵 ${data.title || "Unknown"}\n👤 ${data.author || "Unknown"}\n⏱️ ${duration}`,
+        attachment: createReadStream(tempFilePath)
+      },
+      threadID,
+      (err) => {
+        if (tempFilePath && fs.existsSync(tempFilePath)) {
+          try { fs.unlinkSync(tempFilePath); } catch {}
+        }
+        if (err) {
+          console.error("Error sending audio:", err);
+          return api.sendMessage("⚠️ Failed to send audio.", threadID, messageID);
+        }
+      },
+      messageID
+    );
+
+  } catch (err) {
+    console.log(err);
+
+    if (tempFilePath && fs.existsSync(tempFilePath)) {
+      try { fs.unlinkSync(tempFilePath); } catch {}
+    }
+
+    if (waitMsg?.messageID) {
+      try { await api.unsendMessage(waitMsg.messageID, threadID); } catch {}
+    }
+
+    return api.sendMessage("⚠️ Failed to process audio. The file might be too large.", threadID, messageID);
+  }
+}
