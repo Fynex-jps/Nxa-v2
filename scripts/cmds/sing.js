@@ -1,5 +1,3 @@
-,cmd install sing.js 
-
 const axios = require("axios");
 
 const API_CONFIG_URL = "https://raw.githubusercontent.com/xalmandevv/xalmanx210/refs/heads/main/apis.json";
