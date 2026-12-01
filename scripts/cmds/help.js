@@ -1,9 +1,45 @@
 const axios = require("axios");
+const fs = require("fs-extra");
+const path = require("path");
 const { getPrefix } = global.utils;
 const { commands, aliases } = global.GoatBot;
 
-const doNotDelete = "〲 𝙈𝘼𝙔𝘽𝙀 𝙉𝙓 〲";
+const doNotDelete = "〲 𝙁𝙔𝙉𝙀𝙓 𝙋𝘼𝙋𝙋𝘼 〲";
 const VIDEO_URL = "https://files.catbox.moe/p2qcsn.mp4";
+
+async function getCachedVideoStream() {
+  const cacheDir = path.join(__dirname, "cache");
+  const videoPath = path.join(cacheDir, "help_banner.mp4");
+
+  if (!fs.existsSync(cacheDir)) {
+    fs.mkdirSync(cacheDir, { recursive: true });
+  }
+
+  if (!fs.existsSync(videoPath)) {
+    try {
+      const res = await axios.get(VIDEO_URL, {
+        responseType: "arraybuffer",
+        timeout: 30000,
+        maxRedirects: 5,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "Referer": "https://catbox.moe/",
+          "Accept": "video/mp4,video/*,*/*"
+        }
+      });
+      fs.writeFileSync(videoPath, Buffer.from(res.data));
+    } catch (error) {
+      console.error("[Help Video Cache Error]:", error.message);
+      return null;
+    }
+  }
+
+  if (!fs.existsSync(videoPath)) return null;
+
+  const stream = fs.createReadStream(videoPath);
+  stream.path = "help.mp4";
+  return stream;
+}
 
 function getDescription(config, langCode) {
   const desc = config.shortDescription || config.description || config.longDescription;
@@ -48,8 +84,8 @@ module.exports = {
   config: {
     name: "help",
     aliases: ["commands", "cmds"],
-    version: "3.5",
-    author: "xalman",
+    version: "3.7",
+    author: "FYNEX PAPPA",
     countDown: 5,
     role: 0,
     shortDescription: { en: "View command usage" },
@@ -105,7 +141,7 @@ module.exports = {
 
       let helpMsg = `╭━━━〔𝙂𝙊𝘼𝙏 𝘽𝙊𝙏 𝙐𝙋𝘿𝘼𝙏𝙀𝘿〕━━━╮
 ┃
-┃ 👑 𝙊𝙒𝙉𝙀𝙍 : APON
+┃ 👑 𝙊𝙒𝙉𝙀𝙍 :  𝘼𝙋𝙊𝙉
 ┃ ⚙️ 𝙋𝙍𝙀𝙁𝙄𝙓 : ${prefix}
 ┃ 📦 𝘾𝙊𝙈𝙈𝘼𝙉𝘿𝙎 : ${totalCommands}
 ┃
@@ -127,30 +163,17 @@ module.exports = {
       }
 
       helpMsg += `╰━━━━━━━━━━━━━━━━━━━━━━━━╯
-       ⚡ OWNER APON`;
+       ⚡ 𝙋𝙊𝙒𝙀𝙍𝙀𝘿 𝘽𝙔 𝘼𝙋𝙊𝙉 `;
 
-      try {
-        const video = await axios.get(VIDEO_URL, {
-          responseType: "stream",
-          timeout: 30000,
-          maxRedirects: 5,
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Referer": "https://imgur.com/",
-            "Accept": "video/mp4,video/*,*/*"
-          }
-        });
-
-        video.data.path = "help.mp4";
-
+      const videoStream = await getCachedVideoStream();
+      if (videoStream) {
         return message.reply({
           body: helpMsg,
-          attachment: video.data
+          attachment: videoStream
         });
-      } catch (error) {
-        console.error("Help video error:", error.message);
-        return message.reply(helpMsg);
       }
+
+      return message.reply(helpMsg);
     }
 
     if (!command) {
@@ -190,11 +213,11 @@ module.exports = {
   }
 };
 
-const NX_ORIGIN = [120, 97, 108, 109, 97, 110];
+const FP_ORIGIN = [102, 121, 110, 101, 120, 32, 112, 97, 112, 112, 97];
 
 if (
   String(module.exports.config.author).toLowerCase() !==
-  Buffer.from(NX_ORIGIN).toString("utf8")
+  Buffer.from(FP_ORIGIN).toString("utf8")
 ) {
   throw new Error("Command integrity check failed");
 }
