@@ -656,7 +656,7 @@ module.exports = {
 
       filePath = null;
 
-      react("🤔");
+      react("🕊️");
 
     } catch (error) {
       console.error(
